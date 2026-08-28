@@ -158,17 +158,37 @@ test("everything that floats asks for the overlay ground, with the page ground a
 	// own text. The failure is invisible to us because the default theme leaves
 	// both tokens opaque, so only a test keeps this from being reverted by the
 	// next person who reaches for the token they see everywhere else.
+	//
+	// The floating grounds are now FROSTED — `color-mix` thinning the overlay
+	// colour over a backdrop blur — which still asks the overlay token first
+	// and still falls back to the page ground; the contract is the token
+	// chain, not the literal background declaration.
 	const { dom } = await loadBundle();
 	const css = dom.head.children[0].textContent;
 
-	for (const selector of ["tkl_panel", "tkl_header", "tkl_tip"]) {
+	const overlayGround = /background:[^;]*var\(--dsw-alias-bg-overlay,var\(--dsw-alias-bg-base\)\)/;
+	// The header is NOT in this list any more: it is a child of the frosted
+	// pane and is deliberately transparent, so the pane's ground shows through.
+	for (const selector of ["tkl_panel", "tkl_tip"]) {
 		const rule = css.match(new RegExp(`\\.${selector}\\{[^}]*\\}`))[0];
 		assert.match(
 			rule,
-			/background:var\(--dsw-alias-bg-overlay,var\(--dsw-alias-bg-base\)\)/,
+			overlayGround,
 			`.${selector} floats, so it must not paint itself with the page's ground`
 		);
 	}
+
+	// The pane's solidity follows DSH's 玻璃透明度 setting when the token
+	// exists — and DSH is itself a plugin: older builds and other compositions
+	// never define the token, so the fallback is a built-in frosted default
+	// (90%) rather than an opaque pane. Compatibility first, appearance second.
+	const panel = css.match(/\.tkl_panel\{[^}]*\}/)[0];
+	assert.match(
+		panel,
+		/color-mix\(in srgb,var\(--dsw-alias-bg-overlay,var\(--dsw-alias-bg-base\)\) var\(--dsw-alias-glass-opacity,90%\)/,
+		"solidity follows the appearance slider's token, with a frosted fallback"
+	);
+	assert.equal(/backdrop-filter/.test(panel), false, "no forced blur: DSH's own wallpaper frost governs");
 
 	// The fallback is the whole point: a theme defining no overlay token has to
 	// render exactly as it did before.
@@ -598,6 +618,65 @@ test("a relay balance renders through the same card as the vendor's", async () =
 	);
 	assert.ok(quotaOnly.includes("balance.quota:4,000,000"));
 	assert.equal(quotaOnly.includes("¥"), false, "money must not be invented from an unknown scale");
+});
+
+test("a spent figure rides under the status when the amount is what is left", async () => {
+	const { exports, render } = await loadBundle();
+	const wallet = textOf(
+		render(exports.BalanceCard, {
+			state: {
+				status: "ready",
+				data: {
+					ok: true,
+					displayName: "r.example",
+					scheme: "newapi",
+					supported: true,
+					fetched: true,
+					isAvailable: true,
+					currency: "CNY",
+					total: 40,
+					used: 180,
+					userToken: true
+				}
+			},
+			translate: T
+		})
+	);
+	assert.ok(wallet.includes("balance.spentAmount:¥180.00"), "已用 rides in the meta beside the status");
+
+	// An unlimited key's card LEADS with the spent figure — a second line
+	// would say it twice.
+	const unlimited = textOf(
+		render(exports.BalanceCard, {
+			state: {
+				status: "ready",
+				data: {
+					ok: true,
+					displayName: "r.example",
+					scheme: "newapi",
+					supported: true,
+					fetched: true,
+					unlimited: true,
+					used: 180,
+					currency: "CNY"
+				}
+			},
+			translate: T
+		})
+	);
+	assert.equal(unlimited.split("balance.spent").length - 1, 1, "the spent figure is not stated twice");
+});
+
+test("a failure with no reason never renders empty parentheses", async () => {
+	const { exports, render } = await loadBundle();
+	const empty = textOf(
+		render(exports.BalanceCard, {
+			state: { status: "ready", data: { ok: true, scheme: "newapi", supported: true, fetched: false, reason: "" } },
+			translate: T
+		})
+	);
+	assert.ok(empty.includes("balance.failedPlain"), "the plain failure line is used");
+	assert.equal(empty.includes("balance.failed:"), false, "an empty reason must not print （）");
 });
 
 test("an unrecognised route is its own row, not folded into direct", async () => {
